@@ -1,0 +1,64 @@
+# Local test blog for pressreel: WordPress with its videos next to their
+# images. The REST API is open, as on most blogs; NO_REST=1 closes it to
+# test the RSS fallback. Start it with ./seed.sh.
+name: pressreel-blog
+
+x-wp-env: &wp-env
+  WORDPRESS_DB_HOST: db
+  WORDPRESS_DB_USER: wp
+  WORDPRESS_DB_PASSWORD: wp
+  WORDPRESS_DB_NAME: wp
+
+services:
+  db:
+    image: mariadb:11.8.10 # LTS
+    environment:
+      MARIADB_DATABASE: wp
+      MARIADB_USER: wp
+      MARIADB_PASSWORD: wp
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+    volumes: ["db:/var/lib/mysql"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 2s
+      retries: 30
+
+  wordpress:
+    image: wordpress:7.2.0-php8.4-apache
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      <<: *wp-env
+      NO_REST: ${NO_REST:-0} # read by no-rest.php
+    # Bound to this computer only: the blog is never reachable from the network.
+    ports: ["127.0.0.1:${BLOG_PORT:-8080}:80"]
+    volumes:
+      - wp:/var/www/html
+      - ./no-rest.php:/var/www/html/wp-content/mu-plugins/no-rest.php:ro
+
+  # Tools, run on demand by the scripts (profile keeps them out of `up`).
+  cli:
+    image: wordpress:cli-3.0.1-php8.4
+    profiles: [tools]
+    # No depends_on: compose would recreate the blog without NO_REST,
+    # reopening its API; the scripts start the blog first.
+    # Same uid as Apache's www-data, so uploaded files belong to WordPress.
+    user: "33:33"
+    environment:
+      <<: *wp-env
+      WP_CLI_CACHE_DIR: /tmp/wp-cli-cache
+    volumes:
+      - wp:/var/www/html
+      - ./:/seed:ro
+
+  ffmpeg:
+    image: linuxserver/ffmpeg:version-9.1-cli
+    profiles: [tools]
+    entrypoint: ["sh"]
+    # Host uid, so generated files are not owned by root on Linux.
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    volumes: ["./:/seed"]
+
+volumes:
+  db:
+  wp:

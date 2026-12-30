@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Blogs get no address of this page when it loads their videos. -->
+<meta name="referrer" content="same-origin">
+<title>pressreel: review</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: Canvas;
+    --fg: CanvasText;
+    --muted: color-mix(in srgb, CanvasText 60%, Canvas);
+    --line: color-mix(in srgb, CanvasText 20%, Canvas);
+    --keep: #1a7f37;
+    --reject: #b42318;
+    --focus: #2f6feb;
+    font: 16px/1.4 system-ui, sans-serif;
+  }
+  body { margin: 0; background: var(--bg); color: var(--fg); }
+  header {
+    display: flex; gap: 1rem; align-items: baseline; flex-wrap: wrap;
+    padding: .5rem 1rem; border-bottom: 1px solid var(--line);
+    & h1 { font-size: 1.1rem; margin: 0; }
+    & p { margin: 0; color: var(--muted); }
+    & #count { margin-left: auto; color: var(--fg); font-weight: 600; }
+  }
+  main { max-width: 60rem; margin: 0 auto; padding: 1rem; }
+  .stage {
+    position: relative; background: #000; border-radius: .5rem; overflow: hidden;
+    aspect-ratio: 16 / 9; display: grid; place-items: center;
+    & video { width: 100%; height: 100%; object-fit: contain; }
+    & #fail { position: absolute; color: #fff; background: #000c; padding: 1rem; border-radius: .5rem; }
+    & #fail a { color: #9cf; }
+  }
+  .info { margin: .5rem 0; color: var(--muted); overflow-wrap: anywhere; & a { color: inherit; } }
+  .actions, .secondary, #exports { display: flex; gap: .5rem; flex-wrap: wrap; margin: .75rem 0; }
+  .actions button { flex: 1; font-size: 1.2rem; padding: .9rem; }
+  button, .file {
+    font: inherit; padding: .5rem 1rem; border-radius: .5rem; cursor: pointer;
+    border: 2px solid var(--line); background: var(--bg); color: var(--fg);
+    &:hover { border-color: var(--muted); }
+  }
+  #keep { border-color: var(--keep); }
+  #reject { border-color: var(--reject); }
+  :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  .file { display: inline-block; & input { display: block; margin-top: .5rem; } }
+  #drop { border: 2px dashed var(--line); border-radius: .5rem; padding: 1.5rem; }
+  body:has(#drop.over) #drop { border-color: var(--focus); }
+  #errors { color: var(--reject); white-space: pre-line; }
+  #toast { min-height: 1.4em; color: var(--muted); }
+  kbd { border: 1px solid var(--line); border-radius: .25rem; padding: 0 .3em; font: inherit; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>pressreel</h1>
+  <p id="where"></p>
+  <p id="count" aria-live="polite"></p>
+</header>
+<main>
+  <section id="open" hidden aria-labelledby="open-title">
+    <h2 id="open-title">Open a batch</h2>
+    <div id="drop">
+      <p>A <code>.jsonl</code> batch from pressreel, or a <code>.txt</code> list of video addresses, one per line.
+        Nothing leaves your computer: your progress is kept in this browser.</p>
+      <label class="file">Choose a file
+        <input type="file" id="file" accept=".jsonl,.txt,.json,text/plain">
+      </label>
+      <p>or drop it here.</p>
+    </div>
+  </section>
+
+  <section id="player" hidden aria-label="Review">
+    <div class="stage" id="stage">
+      <video id="video" autoplay muted loop playsinline aria-label="The video to decide"></video>
+      <p id="fail" hidden>This video cannot be played here.
+        <a id="fail-link" target="_blank" rel="noopener noreferrer">Open it in a new tab</a></p>
+    </div>
+    <!-- The next video, loading while you look at this one. -->
+    <video id="next" muted preload="auto" hidden></video>
+    <p class="info"><a id="post" target="_blank" rel="noopener noreferrer"></a> <span id="meta"></span></p>
+    <div class="actions">
+      <button id="reject" aria-keyshortcuts="ArrowLeft">← Reject</button>
+      <button id="later" aria-keyshortcuts="ArrowDown">↓ Later</button>
+      <button id="keep" aria-keyshortcuts="ArrowRight">Keep →</button>
+    </div>
+    <div class="secondary">
+      <button id="pause" aria-keyshortcuts="Space">Pause <kbd>space</kbd></button>
+      <button id="undo" aria-keyshortcuts="Z">Undo <kbd>Z</kbd></button>
+    </div>
+  </section>
+
+  <section id="done" hidden aria-labelledby="done-title">
+    <h2 id="done-title">All done</h2>
+    <p id="done-text"></p>
+  </section>
+
+  <div id="exports" hidden>
+    <button id="export-kept">Download kept.txt</button>
+    <button id="export-decisions">Download the decisions</button>
+    <button id="other">Open another file</button>
+  </div>
+  <p id="errors" role="alert"></p>
+  <p id="toast" role="status"></p>
+</main>
+<script src="logic.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

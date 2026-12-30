@@ -1,0 +1,4 @@
+/target
+# The test blog's generated media never goes into git.
+dev/wordpress/.media/
+dev/wordpress/expected.json.tmp

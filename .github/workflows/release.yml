@@ -1,0 +1,131 @@
+# Semantic release. Each push to main: CI on every target; if a commit since
+# the last tag is a feat, fix, perf or breaking change (scripts/next-version.sh),
+# the version is set, committed as chore(release) and tagged, and published:
+# a GitHub release with one archive per target, SHA256SUMS, the install
+# scripts and notes grouped from the commits. Then
+# install.sh and install.ps1 are run on clean runners, as a user would.
+# A failed run can be run again: what is done already is skipped.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false # never stop a release halfway
+
+jobs:
+  version:
+    # Run by hand from another branch, it would push that branch to main.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    outputs:
+      next: ${{ steps.v.outputs.next }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the tags
+          persist-credentials: false
+      - id: v
+        # A re-run checks out the same commit, so it finds the same version;
+        # publish then skips the tag it already pushed.
+        run: |
+          next=$(scripts/next-version.sh)
+          echo "next=$next" >> "$GITHUB_OUTPUT"
+          echo "Next version: ${next:-none (no feat, fix, perf or breaking change)}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  ci:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+    with:
+      version: ${{ needs.version.outputs.next }}
+
+  publish:
+    needs: [version, ci]
+    if: needs.version.outputs.next != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # the version commit, the tag, the release
+    env:
+      V: ${{ needs.version.outputs.next }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # Atomic: main and the tag move together or not at all (if main moved
+      # meanwhile, nothing is pushed and the next run releases both).
+      - name: Commit the version and tag it
+        run: |
+          if git rev-parse -q --verify "refs/tags/v$V" > /dev/null; then
+            echo "v$V is tagged already"
+          else
+            scripts/set-version.sh "$V"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git diff --quiet || git commit -qam "chore(release): v$V"
+            git tag "v$V"
+            git push --atomic origin HEAD:main "v$V"
+          fi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pressreel-*
+          path: bin # bin/pressreel-<target>/pressreel[.exe], from ci's build job
+      - name: Archives, install scripts and SHA256SUMS
+        run: |
+          mkdir dist
+          for d in bin/pressreel-*; do
+            t=${d#bin/pressreel-}
+            cp LICENSE "$d/"
+            case $t in
+              *windows*) (cd "$d" && zip -q "../../dist/pressreel-$t.zip" pressreel.exe LICENSE) ;;
+              # Artifacts lose the executable bit: set it again.
+              *) chmod 755 "$d/pressreel" && tar -czf "dist/pressreel-$t.tar.gz" -C "$d" pressreel LICENSE ;;
+            esac
+          done
+          # The scripts name the repository they come from (a fork gets its own).
+          for f in install.sh install.ps1; do
+            sed "s|petit-chat/pressreel|$GITHUB_REPOSITORY|g" "scripts/$f" > "dist/$f"
+          done
+          (cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS)
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/release-notes.sh "v$V" > notes.md
+          if gh release view "v$V" > /dev/null 2>&1; then
+            gh release upload "v$V" dist/* --clobber
+          else
+            gh release create "v$V" dist/* --title "pressreel v$V" --notes-file notes.md
+          fi
+
+  # Linux, macOS and Windows PowerShell 5.1, what users have; every target
+  # was already tested by ci.
+  install:
+    needs: [version, publish]
+    name: install on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    env:
+      PRESSREEL_VERSION: v${{ needs.version.outputs.next }}
+      URL: https://github.com/${{ github.repository }}/releases/download/v${{ needs.version.outputs.next }}
+    steps:
+      # No checkout: only what a user downloads.
+      - if: runner.os != 'Windows'
+        run: |
+          curl -fsSL "$URL/install.sh" | sh
+          ~/.local/bin/pressreel version
+          ~/.local/bin/pressreel status
+      - if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          irm "$env:URL/install.ps1" | iex
+          pressreel version
+          pressreel status

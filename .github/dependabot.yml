@@ -1,0 +1,24 @@
+# Keeps the pinned actions (commit + version comment) and the crates current,
+# one pull request each per month;
+# a release is taken only once a week old (a hijacked one is usually pulled
+# by then).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups: # one pull request for all of them
+      all:
+        patterns: ["*"]
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups: # one pull request for all of them
+      all:
+        patterns: ["*"]
