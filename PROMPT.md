@@ -79,6 +79,7 @@ Release profile: `lto = "fat"`, `codegen-units = 1`, `strip = true`, `panic = "a
                              scan now; --stdout prints the batch, stores nothing
     pressreel review [batch.jsonl] [--port N]   the review page on 127.0.0.1 (the inbox, or one file)
     pressreel start [--port N]   the daemon: schedules, review page, hooks
+    pressreel reset [blog] [--all]   forget what was seen (--all: the videos found too); batches untouched
     pressreel status [blog] [--missed]   blogs, schedules, inbox, last runs, errors, in plain language;
                              --missed: the posts without a video and why
     pressreel probe <url>    [--last N] [--deep] [--allow-private]   every guess tried and why

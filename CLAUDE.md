@@ -15,7 +15,7 @@ Rust CLI that finds the videos hidden behind images on WordPress blogs (REST API
 
 ## Layout
 
-    src/main.rs        commands (add, scan, status, probe, review, start), hand-written args, exit codes 0/1/2; start's loop (one thread per due blog)
+    src/main.rs        commands (add, scan, status, reset, probe, review, start), hand-written args, exit codes 0/1/2; start's loop (one thread per due blog)
     src/schedule.rs    when: every / manual; next due with a fixed per-blog spread, one catch-up (pure)
     src/hooks.rs       on_batch / on_kept in a thread: {file} quoted, stderr and result to hooks.log
     src/source.rs      REST API (index, media, posts, pages, custom types, attachments), RSS, sitemaps; pure parsers

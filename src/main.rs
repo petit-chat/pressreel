@@ -43,6 +43,11 @@ Usage:
       --full reads every post again; videos already found stay known.
       --missed tries again only the posts that gave no video.
       While `start` runs, it does the scan in the background.
+  pressreel reset [blog]   [--all]
+      Forgets what was seen of the blog (every blog if none is named), so
+      the next scan reads it all again; videos already found stay known.
+      --all forgets them too: they come back as new. Your batches in
+      inbox/ and done/ are never touched.
   pressreel status [blog]  [--missed]
       Blogs, sources, history, posts and videos found. --missed lists
       the posts without a video and why, one per line (address, a tab,
@@ -82,6 +87,7 @@ fn main() -> ExitCode {
         Some("add") => add(&args[1..]),
         Some("scan") => scan_command(&args[1..]),
         Some("status") => status(&args[1..]),
+        Some("reset") => reset_command(&args[1..]),
         Some("probe") => probe_command(&args[1..]),
         Some("review") => review_command(&args[1..]),
         Some("start") => start_command(&args[1..]),
@@ -113,6 +119,7 @@ struct Args {
     stdout: bool,
     missed: bool,
     full: bool,
+    all: bool,
     port: Option<u16>,
     exclude: Vec<String>,
 }
@@ -167,6 +174,7 @@ fn parse(args: &[String], flags: &[&str]) -> Result<Args, String> {
             "--stdout" => a.stdout = true,
             "--missed" => a.missed = true,
             "--full" => a.full = true,
+            "--all" => a.all = true,
             _ if a.url.is_none() => a.url = Some(arg.clone()),
             _ => return Err(format!("one address at a time: \"{arg}\" is one too many")),
         }
@@ -604,6 +612,47 @@ fn scan_in_thread(
 /// a usable set of addresses.
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+// --- reset -------------------------------------------------------------------
+
+fn reset_command(args: &[String]) -> Result<Done, String> {
+    let a = parse(args, &["--all"])?;
+    let paths = Paths::from_env()?;
+    let cfg = Config::load(&paths.config)?;
+    if !paths.state.exists() {
+        println!("Nothing to reset: no blog was scanned yet.");
+        return Ok(Done::Ok);
+    }
+    let state = state::State::open(&paths.state)?;
+    let blogs: Vec<String> = match &a.url {
+        Some(raw) => vec![
+            cfg.blog
+                .iter()
+                .find(|b| same_blog(&b.url, raw))
+                .map(|b| b.url.clone())
+                .ok_or(format!("{raw} is not in config.toml."))?,
+        ],
+        None => cfg.blog.iter().map(|b| b.url.clone()).collect(),
+    };
+    for url in blogs {
+        let Some(row) = state.known_blog(&url)? else {
+            println!("{url}: never scanned, nothing to reset.");
+            continue;
+        };
+        // Not while it is scanned: held until the reset is written.
+        let _lock = scan::lock(&paths.locks, row.id).map_err(|e| format!("{url}: {e}"))?;
+        if a.all {
+            state.forget_blog(row.id)?;
+            println!("{url}: forgotten, videos included; the next scan finds them all as new.");
+        } else {
+            state.forget_history(row.id)?;
+            println!(
+                "{url}: history forgotten; the next scan reads it all again (videos found stay known)."
+            );
+        }
+    }
+    Ok(Done::Ok)
 }
 
 // --- status ------------------------------------------------------------------

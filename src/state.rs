@@ -441,6 +441,25 @@ impl State {
             .map_err(err)
     }
 
+    /// Forgets the blog entirely, the videos found included: the next scan
+    /// is a first scan, and every video is new again. The files in inbox/
+    /// and done/ are not touched.
+    pub fn forget_blog(&self, blog: i64) -> Result<()> {
+        self.conn
+            .execute_batch(&format!(
+                "BEGIN IMMEDIATE;
+                 DELETE FROM listings WHERE blog_id = {blog};
+                 DELETE FROM posts WHERE blog_id = {blog};
+                 DELETE FROM media WHERE blog_id = {blog};
+                 DELETE FROM videos WHERE blog_id = {blog};
+                 DELETE FROM batches WHERE blog_id = {blog};
+                 DELETE FROM rules WHERE blog_id = {blog};
+                 DELETE FROM blogs WHERE id = {blog};
+                 COMMIT;"
+            ))
+            .map_err(err)
+    }
+
     /// Puts the posts closed with "no video found" back in the retry queue,
     /// due now; `attempts` set so one more miss closes them again.
     pub fn retry_missed(&self, blog: i64, attempts: i64) -> Result<usize> {
@@ -725,6 +744,30 @@ mod tests {
             !s.add_video(id, &video("https://b.example/a.mp4", Some("1")), 0)
                 .unwrap(),
             "not new again"
+        );
+    }
+
+    #[test]
+    fn forget_blog_forgets_the_videos_too() {
+        let s = State::memory().unwrap();
+        let id = s.blog("https://b.example/").unwrap().id;
+        let other = s.blog("https://o.example/").unwrap().id;
+        s.add_video(id, &video("https://b.example/a.mp4", None), 0)
+            .unwrap();
+        s.add_video(other, &video("https://o.example/a.mp4", None), 0)
+            .unwrap();
+        s.forget_blog(id).unwrap();
+        assert!(s.known_blog("https://b.example/").unwrap().is_none());
+        assert!(
+            !s.add_video(other, &video("https://o.example/a.mp4", None), 0)
+                .unwrap(),
+            "other blogs kept"
+        );
+        let id = s.blog("https://b.example/").unwrap().id;
+        assert!(
+            s.add_video(id, &video("https://b.example/a.mp4", None), 0)
+                .unwrap(),
+            "new again"
         );
     }
 

@@ -476,3 +476,42 @@ fn start_scans_blogs_in_parallel() {
     daemon.wait().unwrap();
     std::fs::remove_dir_all(h).unwrap();
 }
+
+/// `reset` makes the next scan a full one; videos found stay known unless
+/// `--all`. The batches already written are never touched.
+#[test]
+fn reset_forgets_the_history_and_with_all_the_videos() {
+    let h = home("reset");
+    let m = rss_blog(3);
+    add(&h, &m);
+    let scan = || {
+        let out = pressreel(&h, &["scan"]).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    scan();
+    assert_eq!(inbox_lines(&h).len(), 3);
+    let feed = m.requests("/feed/");
+    let out = pressreel(&h, &["reset"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stdout).contains("history forgotten"));
+    scan();
+    assert!(m.requests("/feed/") > feed, "read again");
+    assert_eq!(
+        inbox_lines(&h).len(),
+        3,
+        "no video twice, the first batch kept"
+    );
+    pressreel(&h, &["reset", &m.base, "--all"])
+        .output()
+        .unwrap();
+    scan();
+    assert_eq!(
+        inbox_lines(&h).len(),
+        6,
+        "with --all, every video is new again"
+    );
+    std::fs::remove_dir_all(h).unwrap();
+}
