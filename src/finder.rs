@@ -479,13 +479,44 @@ pub fn guesses(image: &Url, deep: bool) -> Vec<Guess> {
     out
 }
 
+/// The uploads folder an address is in (`…/wp-content/uploads/`), on its
+/// own host: a blog may keep it under a prefix (`/blog/wp-content/`) or on
+/// a CDN, so it is taken from where the files are, not from the blog's
+/// address. Pure.
+pub fn uploads_root(url: &Url) -> Option<Url> {
+    const MARK: &str = "/wp-content/uploads/";
+    let at = url.path().find(MARK)?;
+    let mut root = url.clone();
+    root.set_path(&url.path()[..at + MARK.len()]);
+    root.set_query(None);
+    root.set_fragment(None);
+    Some(root)
+}
+
+/// The uploads folder of a blog: where its pictures are, else
+/// `wp-content/uploads/` under its address.
+pub fn uploads_of<'a>(home: &Url, files: impl IntoIterator<Item = &'a Url>) -> Url {
+    files
+        .into_iter()
+        .find_map(uploads_root)
+        .or_else(|| home.join("wp-content/uploads/").ok())
+        .unwrap_or_else(|| home.clone())
+}
+
 /// A video named after its post, in the uploads folder of the month it
 /// was published: `my-post/` of 2026-12 -> `uploads/2026/12/my-post.mp4`.
 /// For posts whose video has no picture of its own (from petit-filou). Tier
 /// 2 is `.mp4` only (one request per post without video); `deep` adds the
 /// other extensions and the neighbour months (sites date uploads in local
 /// time, `published` is UTC). Pure.
-pub fn post_guesses(home: &Url, post_url: &str, published: &str, deep: bool) -> Vec<Guess> {
+/// `uploads`: the blog's uploads folder (`uploads_of`).
+pub fn post_guesses(
+    home: &Url,
+    uploads: &Url,
+    post_url: &str,
+    published: &str,
+    deep: bool,
+) -> Vec<Guess> {
     let Ok(post) = Url::parse(post_url) else {
         return Vec::new();
     };
@@ -501,7 +532,7 @@ pub fn post_guesses(home: &Url, post_url: &str, published: &str, deep: bool) -> 
     else {
         return Vec::new();
     };
-    let folder = format!("{}wp-content/uploads/{year}/{month}", home.path());
+    let folder = format!("{}{year}/{month}", uploads.path());
     let mut folders = vec![folder.clone()];
     let mut exts = vec!["mp4"];
     if deep {
@@ -518,7 +549,7 @@ pub fn post_guesses(home: &Url, post_url: &str, published: &str, deep: bool) -> 
     for (i, f) in folders.iter().enumerate() {
         for ext in &exts {
             let tier = if i == 0 && *ext == "mp4" { 2 } else { 3 };
-            let mut url = home.clone();
+            let mut url = uploads.clone();
             url.set_path(&format!("{f}/{}.{ext}", percent_encode(&slug)));
             url.set_query(None);
             out.push(Guess {
@@ -1129,8 +1160,9 @@ mod tests {
     #[test]
     fn post_names() {
         let home = Url::parse("https://b.example/blog/").unwrap();
+        let uploads = uploads_of(&home, []);
         let paths = |url: &str, deep| -> Vec<String> {
-            post_guesses(&home, url, "2026-01-05T09:00:00Z", deep)
+            post_guesses(&home, &uploads, url, "2026-01-05T09:00:00Z", deep)
                 .into_iter()
                 .map(|g| format!("{} {}", g.tier, g.url.path()))
                 .collect()
@@ -1144,7 +1176,40 @@ mod tests {
         assert!(deep.contains(&"3 /blog/wp-content/uploads/2026/01/my-post.webm".to_string()));
         assert!(paths("https://b.example/blog/?p=12", true).is_empty());
         assert!(paths("https://b.example/blog/archives/12", true).is_empty());
-        assert!(post_guesses(&home, "https://b.example/blog/x/", "", false).is_empty());
+        assert!(post_guesses(&home, &uploads, "https://b.example/blog/x/", "", false).is_empty());
+    }
+
+    /// The uploads folder comes from where the pictures are: under a prefix
+    /// the blog's address does not have, or on another host.
+    #[test]
+    fn uploads_folder_from_the_files() {
+        let home = Url::parse("https://b.example/").unwrap();
+        let u = |s: &str| Url::parse(s).unwrap();
+        let img = u("https://b.example/blog/wp-content/uploads/2026/01/a-1024x576.jpg?v=2");
+        assert_eq!(
+            uploads_of(&home, [&u("https://b.example/x.png"), &img]).as_str(),
+            "https://b.example/blog/wp-content/uploads/"
+        );
+        let cdn = u("https://cdn.example/site/wp-content/uploads/2026/01/a.jpg");
+        assert_eq!(
+            uploads_of(&home, [&cdn]).as_str(),
+            "https://cdn.example/site/wp-content/uploads/"
+        );
+        assert_eq!(
+            uploads_of(&home, []).as_str(),
+            "https://b.example/wp-content/uploads/"
+        );
+        let guesses = post_guesses(
+            &home,
+            &uploads_of(&home, [&img]),
+            "https://b.example/blog/2026/01/my-post/",
+            "2026-01-05T09:00:00Z",
+            false,
+        );
+        assert_eq!(
+            guesses[0].url.as_str(),
+            "https://b.example/blog/wp-content/uploads/2026/01/my-post.mp4"
+        );
     }
 
     /// The minimum table of PROMPT.md, plus the 250x175 cases.

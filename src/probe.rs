@@ -192,7 +192,8 @@ fn probe_post(
         found |= r.hit().is_some();
     }
     if !found {
-        let list = finder::post_guesses(home, &post.url, &post.published, finder.deep);
+        let uploads = finder::uploads_of(home, &post.found.images);
+        let list = finder::post_guesses(home, &uploads, &post.url, &post.published, finder.deep);
         if !list.is_empty() {
             println!("  named after the post");
             for t in finder.try_all(list) {

@@ -92,6 +92,7 @@ pub fn scan(
                 media_listed: false,
                 api_trusted: false,
                 page_ids: Vec::new(),
+                uploads: None,
                 attached: HashMap::new(),
                 folders: BTreeSet::new(),
                 finder: Finder::new(client, blog.deep),
@@ -139,6 +140,9 @@ struct Scan<'a> {
     /// first time one of them needs its own (one request, not one each).
     page_ids: Vec<u64>,
     attached: HashMap<u64, Vec<Media>>,
+    /// The blog's uploads folder, from the first file seen in it
+    /// (`finder::uploads_of`): it may be under a prefix or on a CDN.
+    uploads: Option<Url>,
     /// Upload folders of the posts read in this scan, for their listings.
     folders: BTreeSet<Url>,
     finder: Finder<'a>,
@@ -429,6 +433,9 @@ impl<'a> Scan<'a> {
                     posts.push(self.post(p.clone(), fresh));
                 }
                 Entry::Video(m) | Entry::Image(m) => {
+                    if let Ok(u) = Url::parse(&m.url) {
+                        self.note_uploads([&u]);
+                    }
                     if self.state.is_known_media(self.id, m.id)? {
                         known = true;
                         continue;
@@ -546,6 +553,7 @@ impl<'a> Scan<'a> {
                 .filter_map(|u| Url::parse(u).ok())
                 .collect(),
         };
+        self.note_uploads(found.images.iter().chain(&found.videos));
         // The post's own attachments (API only): asked first when the media
         // library was not listed (`--last`), else only when nothing is found.
         let api_post = self.api.is_some() && row.key.parse::<u64>().is_ok();
@@ -685,13 +693,32 @@ impl<'a> Scan<'a> {
 
     /// `uploads/<year>/<month>/<post slug>.mp4` (more with `deep`).
     fn post_name(&mut self, row: &PostRow) -> Result<Option<Video>, String> {
-        let list = finder::post_guesses(
-            &source::home(&self.url),
-            &row.url,
-            &row.published,
-            self.blog.deep,
-        );
+        let home = source::home(&self.url);
+        let mine: Vec<Url> = row
+            .images
+            .iter()
+            .filter_map(|u| Url::parse(u).ok())
+            .collect();
+        let uploads = match mine.iter().find_map(finder::uploads_root) {
+            Some(u) => u,
+            None => self.uploads(),
+        };
+        let list = finder::post_guesses(&home, &uploads, &row.url, &row.published, self.blog.deep);
         hit(&self.finder.try_all(list), Some(&row.key), None)
+    }
+
+    /// The blog's uploads folder (see the field).
+    fn uploads(&self) -> Url {
+        self.uploads
+            .clone()
+            .unwrap_or_else(|| finder::uploads_of(&source::home(&self.url), []))
+    }
+
+    /// Remembers the uploads folder from the first file seen in it.
+    fn note_uploads<'u>(&mut self, files: impl IntoIterator<Item = &'u Url>) {
+        if self.uploads.is_none() {
+            self.uploads = files.into_iter().find_map(finder::uploads_root);
+        }
     }
 
     /// A picture of the media library that belongs to no post. Network
@@ -769,9 +796,7 @@ impl<'a> Scan<'a> {
         {
             return Ok(());
         }
-        let uploads = source::home(&self.url)
-            .join("wp-content/uploads/")
-            .map_err(|e| e.to_string())?;
+        let uploads = self.uploads();
         let today = batch::utc(now);
         let mut todo: Vec<Url> = std::mem::take(&mut self.folders).into_iter().collect();
         if let Ok(month) = uploads.join(&format!("{}/{}/", &today[..4], &today[5..7])) {
