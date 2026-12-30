@@ -441,6 +441,18 @@ impl State {
             .map_err(err)
     }
 
+    /// Puts the posts closed with "no video found" back in the retry queue,
+    /// due now; `attempts` set so one more miss closes them again.
+    pub fn retry_missed(&self, blog: i64, attempts: i64) -> Result<usize> {
+        self.conn
+            .execute(
+                "UPDATE posts SET state = 'waiting', next_at = 0, attempts = ?2, error = ''
+                 WHERE blog_id = ?1 AND state = 'closed' AND error = 'no video found'",
+                params![blog, attempts],
+            )
+            .map_err(err)
+    }
+
     /// Post counts by state.
     pub fn post_counts(&self, blog: i64) -> Result<HashMap<String, i64>> {
         let mut st = self

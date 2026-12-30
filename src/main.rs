@@ -35,12 +35,13 @@ Usage:
                            [--source auto | api | rss] [--allow-private]
                            [--exclude \"sponsored,ads\"]
       --exclude skips the posts in these categories or tags.
-  pressreel scan [blog]    [--full] [--source auto | api | rss] [--last N]
+  pressreel scan [blog]    [--full | --missed] [--source auto | api | rss] [--last N]
                            [--stdout] [--deep] [--allow-private]
       Reads the blog's new posts (all of them the first time) and writes
       the new videos to ~/.pressreel/inbox/. --stdout prints them instead
       and stores nothing; then any blog address works, added or not.
       --full reads every post again; videos already found stay known.
+      --missed tries again only the posts that gave no video.
       While `start` runs, it does the scan in the background.
   pressreel status [blog]  [--missed]
       Blogs, sources, history, posts and videos found. --missed lists
@@ -262,12 +263,16 @@ fn scan_command(args: &[String]) -> Result<Done, String> {
             "--deep",
             "--allow-private",
             "--full",
+            "--missed",
         ],
     )?;
-    if a.full && (a.last.is_some() || a.stdout) {
+    if (a.full || a.missed) && (a.last.is_some() || a.stdout) {
         return Err(
-            "--full reads everything again and stores it: not with --last or --stdout".into(),
+            "--full and --missed work on what is stored: not with --last or --stdout".into(),
         );
+    }
+    if a.full && a.missed {
+        return Err("--full already tries every post again: use one or the other".into());
     }
     let paths = Paths::from_env()?;
     let cfg = Config::load(&paths.config)?;
@@ -306,12 +311,20 @@ fn scan_command(args: &[String]) -> Result<Done, String> {
         let state = state::State::open(&paths.state)?;
         for b in &blogs {
             let id = state.blog(&b.url)?.id;
-            let what = if a.full { "full" } else { "new" };
+            let what = match (a.full, a.missed) {
+                (true, _) => "full",
+                (_, true) => "missed",
+                _ => "new",
+            };
             batch::write_file(&request_file(&paths, id), what)?;
             println!(
                 "{}: asked the running `pressreel start` for a {} scan; it begins within seconds (see `pressreel status`).",
                 b.url,
-                if a.full { "full" } else { "new posts" }
+                match what {
+                    "full" => "full",
+                    "missed" => "missed-posts",
+                    _ => "new posts",
+                }
             );
         }
         return Ok(Done::Ok);
@@ -329,6 +342,7 @@ fn scan_command(args: &[String]) -> Result<Done, String> {
         inbox: (!a.stdout).then(|| paths.inbox.clone()),
         locks: (!a.stdout).then(|| paths.locks.clone()),
         full: a.full,
+        missed: a.missed,
     };
     let mut waits = false;
     let mut failed = Vec::new();
@@ -460,7 +474,8 @@ fn start_running(paths: &Paths) -> bool {
         .is_ok_and(|f| matches!(f.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
 }
 
-/// A scan asked of `start`: "new" or "full", removed when it begins.
+/// A scan asked of `start`: "new", "full" or "missed", removed when it
+/// begins.
 fn request_file(paths: &Paths, blog: i64) -> std::path::PathBuf {
     paths.locks.join(format!("blog-{blog}.request"))
 }
@@ -525,9 +540,9 @@ fn start_command(args: &[String]) -> Result<Done, String> {
             match due {
                 Some(due) if due <= now => {
                     if lock(&running).insert(b.url.clone()) {
-                        let full = asked.is_some_and(|w| w.trim() == "full");
+                        let what = asked.unwrap_or_default();
                         let _ = std::fs::remove_file(request_file(&paths, id));
-                        scan_in_thread(b.clone(), full, &cfg, &paths, &http, &running);
+                        scan_in_thread(b.clone(), what.trim(), &cfg, &paths, &http, &running);
                     }
                 }
                 Some(due) => wait = wait.min(due - now),
@@ -547,12 +562,13 @@ fn start_command(args: &[String]) -> Result<Done, String> {
 /// then `on_batch` on its batches.
 fn scan_in_thread(
     b: Blog,
-    full: bool,
+    what: &str,
     cfg: &Config,
     paths: &Paths,
     http: &Arc<Client>,
     running: &Arc<Mutex<HashSet<String>>>,
 ) {
+    let (full, missed) = (what == "full", what == "missed");
     let (on_batch, paths, http, running) = (
         cfg.hooks.on_batch.clone(),
         paths.clone(),
@@ -566,6 +582,7 @@ fn scan_in_thread(
             inbox: Some(paths.inbox.clone()),
             locks: Some(paths.locks.clone()),
             full,
+            missed,
         };
         match state::State::open(&paths.state) {
             Ok(state) => {

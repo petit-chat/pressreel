@@ -49,6 +49,9 @@ pub struct Options {
     /// Read the whole history again, every post looked at anew (`--full`).
     /// The videos found stay known: only new ones go into the batch.
     pub full: bool,
+    /// Try again the posts closed with "no video found" (`--missed`), from
+    /// what was saved of them: after an update that guesses better.
+    pub missed: bool,
 }
 
 #[derive(Debug, Default)]
@@ -85,6 +88,10 @@ pub fn scan(
     };
     if opts.full {
         state.forget_history(row.id)?;
+    }
+    if opts.missed {
+        // Tried once more by `retry_due`, then closed again if still nothing.
+        state.retry_missed(row.id, NO_VIDEO_RETRIES.len() as i64)?;
     }
     let result = Url::parse(&blog.url)
         .map_err(|e| format!("bad blog address {}: {e}", blog.url))
@@ -1252,6 +1259,7 @@ mod tests {
             inbox: None,
             locks: None,
             full: false,
+            missed: false,
         }
     }
 
@@ -1540,6 +1548,28 @@ mod tests {
             .sum();
         assert_eq!(all, 26);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// `--missed`: the posts closed without a video are tried once more
+    /// (here the video was copied since), then closed again if still none.
+    #[test]
+    fn missed_posts_are_tried_again() {
+        let mut b = Blog::new(&[(2, Has::Nothing), (1, Has::Nothing)]);
+        let state = State::memory().unwrap();
+        scan(&b.client(), &state, &b.config(), &opts()).unwrap();
+        let id = state.blog(&b.config().url).unwrap().id;
+        assert_eq!(state.missed(id).unwrap().len(), 2);
+        b.posts[1].1 = Has::Raw;
+        b.publish();
+        let o = Options {
+            missed: true,
+            ..opts()
+        };
+        let s = scan(&b.client(), &state, &b.config(), &o).unwrap();
+        assert_eq!(videos(&s), [pair("p1.mp4", "guess")]);
+        let left = state.missed(id).unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].1, "no video found", "closed again, not waiting");
     }
 
     #[test]
