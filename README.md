@@ -59,7 +59,7 @@ on_batch = "curl -s -d @{file} https://ntfy.sh/my-topic"   # {file}: the new bat
 on_kept  = "aria2c -d ~/Movies/pressreel -i {file}"        # {file}: kept.txt of a finished batch
 ```
 
-The first scan of a blog reads all its posts; the next ones read only the new ones. To skip posts, list their categories or tags (names or slugs) in the blog's `exclude = ["sponsored"]`, or add the blog with `--exclude sponsored,ads`; videos the media library lists are still found.
+The first scan of a blog reads all its posts; the next ones read only the new ones. `pressreel scan` while `start` runs asks it to scan now, in the background. `pressreel scan --full` reads every post again (after an update that finds more, say): videos already found stay known, so only new ones reach the inbox, and your batches, reviewed or not, are left as they are. To skip posts, list their categories or tags (names or slugs) in the blog's `exclude = ["sponsored"]`, or add the blog with `--exclude sponsored,ads`; videos the media library lists are still found.
 
 A hook runs in the background; if it fails, `pressreel status` shows it and nothing else changes. After the computer sleeps, or if `start` was stopped, each blog gets one catch-up scan. Without `start`, the system's cron or launchd can run `pressreel scan` (and your own commands) instead.
 

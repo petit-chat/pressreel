@@ -426,6 +426,21 @@ impl State {
         .map_err(err)
     }
 
+    /// Forgets how far a blog was read and every post and library item seen,
+    /// so the next scan reads it all again. The videos found, the batches
+    /// and the learned rules stay: nothing already found comes back as new.
+    pub fn forget_history(&self, blog: i64) -> Result<()> {
+        self.conn
+            .execute_batch(&format!(
+                "BEGIN IMMEDIATE;
+                 DELETE FROM listings WHERE blog_id = {blog};
+                 DELETE FROM posts WHERE blog_id = {blog};
+                 DELETE FROM media WHERE blog_id = {blog};
+                 COMMIT;"
+            ))
+            .map_err(err)
+    }
+
     /// Post counts by state.
     pub fn post_counts(&self, blog: i64) -> Result<HashMap<String, i64>> {
         let mut st = self
@@ -683,6 +698,22 @@ mod tests {
             state,
             ..PostRow::default()
         }
+    }
+
+    #[test]
+    fn forget_history_keeps_the_videos() {
+        let s = State::memory().unwrap();
+        let id = s.blog("https://b.example/").unwrap().id;
+        s.save_post(id, &post("1", "closed")).unwrap();
+        s.add_video(id, &video("https://b.example/a.mp4", Some("1")), 0)
+            .unwrap();
+        s.forget_history(id).unwrap();
+        assert!(!s.is_known_post(id, "1", "").unwrap());
+        assert!(
+            !s.add_video(id, &video("https://b.example/a.mp4", Some("1")), 0)
+                .unwrap(),
+            "not new again"
+        );
     }
 
     #[test]

@@ -35,11 +35,13 @@ Usage:
                            [--source auto | api | rss] [--allow-private]
                            [--exclude \"sponsored,ads\"]
       --exclude skips the posts in these categories or tags.
-  pressreel scan [blog]    [--source auto | api | rss] [--last N] [--stdout]
-                           [--deep] [--allow-private]
+  pressreel scan [blog]    [--full] [--source auto | api | rss] [--last N]
+                           [--stdout] [--deep] [--allow-private]
       Reads the blog's new posts (all of them the first time) and writes
       the new videos to ~/.pressreel/inbox/. --stdout prints them instead
       and stores nothing; then any blog address works, added or not.
+      --full reads every post again; videos already found stay known.
+      While `start` runs, it does the scan in the background.
   pressreel status [blog]  [--missed]
       Blogs, sources, history, posts and videos found. --missed lists
       the posts without a video and why, one per line (address, a tab,
@@ -109,6 +111,7 @@ struct Args {
     deep: bool,
     stdout: bool,
     missed: bool,
+    full: bool,
     port: Option<u16>,
     exclude: Vec<String>,
 }
@@ -162,6 +165,7 @@ fn parse(args: &[String], flags: &[&str]) -> Result<Args, String> {
             "--deep" => a.deep = true,
             "--stdout" => a.stdout = true,
             "--missed" => a.missed = true,
+            "--full" => a.full = true,
             _ if a.url.is_none() => a.url = Some(arg.clone()),
             _ => return Err(format!("one address at a time: \"{arg}\" is one too many")),
         }
@@ -257,8 +261,14 @@ fn scan_command(args: &[String]) -> Result<Done, String> {
             "--stdout",
             "--deep",
             "--allow-private",
+            "--full",
         ],
     )?;
+    if a.full && (a.last.is_some() || a.stdout) {
+        return Err(
+            "--full reads everything again and stores it: not with --last or --stdout".into(),
+        );
+    }
     let paths = Paths::from_env()?;
     let cfg = Config::load(&paths.config)?;
     let blogs: Vec<Blog> = match &a.url {
@@ -289,6 +299,23 @@ fn scan_command(args: &[String]) -> Result<Done, String> {
             ..b
         })
         .collect();
+    // `start` is running: it scans in the background, so this terminal is
+    // free at once. Options that change the scan itself run it here.
+    let plain = a.source.is_none() && a.last.is_none() && !a.deep && !a.allow_private;
+    if !a.stdout && plain && start_running(&paths) {
+        let state = state::State::open(&paths.state)?;
+        for b in &blogs {
+            let id = state.blog(&b.url)?.id;
+            let what = if a.full { "full" } else { "new" };
+            batch::write_file(&request_file(&paths, id), what)?;
+            println!(
+                "{}: asked the running `pressreel start` for a {} scan; it begins within seconds (see `pressreel status`).",
+                b.url,
+                if a.full { "full" } else { "new posts" }
+            );
+        }
+        return Ok(Done::Ok);
+    }
     let client = client(&blogs);
     let state = if a.stdout {
         state::State::memory()?
@@ -301,6 +328,7 @@ fn scan_command(args: &[String]) -> Result<Done, String> {
         last: a.last,
         inbox: (!a.stdout).then(|| paths.inbox.clone()),
         locks: (!a.stdout).then(|| paths.locks.clone()),
+        full: a.full,
     };
     let mut waits = false;
     let mut failed = Vec::new();
@@ -421,10 +449,30 @@ fn serve(listener: std::net::TcpListener, review: Arc<review::Review>) -> std::i
 /// twice at once: `running` here, the file lock across processes. Nothing
 /// that matters is kept only in memory: killed, it starts again from
 /// state.db, with at most one catch-up scan per blog.
+/// Held by `start` while it runs: `scan` then asks it instead of scanning
+/// itself, and a second `start` is refused.
+fn start_lock(paths: &Paths) -> std::path::PathBuf {
+    paths.locks.join("start.lock")
+}
+
+fn start_running(paths: &Paths) -> bool {
+    config::lock_file(&start_lock(paths))
+        .is_ok_and(|f| matches!(f.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
+}
+
+/// A scan asked of `start`: "new" or "full", removed when it begins.
+fn request_file(paths: &Paths, blog: i64) -> std::path::PathBuf {
+    paths.locks.join(format!("blog-{blog}.request"))
+}
+
 fn start_command(args: &[String]) -> Result<Done, String> {
     let a = parse(args, &["--port"])?;
     let paths = Paths::from_env()?;
     paths.create()?;
+    let held = config::lock_file(&start_lock(&paths))?;
+    if held.try_lock().is_err() {
+        return Err("pressreel start is already running (see `pressreel status`).".into());
+    }
     let mut cfg = Config::load(&paths.config)?;
     let state = state::State::open(&paths.state)?;
     let http = Arc::new(client(&cfg.blog));
@@ -461,27 +509,36 @@ fn start_command(args: &[String]) -> Result<Done, String> {
             let Ok(when) = schedule::parse_when(&b.when) else {
                 continue;
             };
-            let last = match state.blog(&b.url) {
-                Ok(row) => row.last_scan_at,
+            let (id, last) = match state.blog(&b.url) {
+                Ok(row) => (row.id, row.last_scan_at),
                 Err(e) => {
                     eprintln!("{}: {e}", b.url);
                     continue;
                 }
             };
-            match schedule::next_due(&when, last, now, schedule::seed(&b.url)) {
+            // Asked by `pressreel scan`: now, whatever the schedule.
+            let asked = std::fs::read_to_string(request_file(&paths, id)).ok();
+            let due = match asked {
+                Some(_) => Some(now),
+                None => schedule::next_due(&when, last, now, schedule::seed(&b.url)),
+            };
+            match due {
                 Some(due) if due <= now => {
                     if lock(&running).insert(b.url.clone()) {
-                        scan_in_thread(b.clone(), &cfg, &paths, &http, &running);
+                        let full = asked.is_some_and(|w| w.trim() == "full");
+                        let _ = std::fs::remove_file(request_file(&paths, id));
+                        scan_in_thread(b.clone(), full, &cfg, &paths, &http, &running);
                     }
                 }
                 Some(due) => wait = wait.min(due - now),
                 None => {}
             }
         }
-        // At least every minute: the wall clock is read again, so a
-        // computer that slept catches up at once.
+        // Every few seconds: a scan asked by `pressreel scan` begins soon,
+        // and a computer that slept catches up at once. A round is a file
+        // read and a few queries.
         std::thread::sleep(std::time::Duration::from_secs(
-            wait.clamp(1, 60).unsigned_abs(),
+            wait.clamp(1, 5).unsigned_abs(),
         ));
     }
 }
@@ -490,6 +547,7 @@ fn start_command(args: &[String]) -> Result<Done, String> {
 /// then `on_batch` on its batches.
 fn scan_in_thread(
     b: Blog,
+    full: bool,
     cfg: &Config,
     paths: &Paths,
     http: &Arc<Client>,
@@ -507,6 +565,7 @@ fn scan_in_thread(
             last: None,
             inbox: Some(paths.inbox.clone()),
             locks: Some(paths.locks.clone()),
+            full,
         };
         match state::State::open(&paths.state) {
             Ok(state) => {

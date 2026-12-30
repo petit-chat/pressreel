@@ -389,8 +389,13 @@ fn start_never_overlaps_survives_a_kill_and_a_failing_hook() {
     };
     let mut daemon = start();
     wait_for(&events, "HELD /feed/?paged=3");
-    // While the daemon scans the blog, a second scan is refused.
+    // While the daemon runs, `scan` hands it the work and returns at once.
     let out = pressreel(&h, &["scan"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("asked the running"));
+    // A scan run here (an option changes it) is refused while the daemon
+    // scans the same blog: never two at once.
+    let out = pressreel(&h, &["scan", "--deep"]).output().unwrap();
     assert_eq!(
         out.status.code(),
         Some(1),
@@ -454,6 +459,19 @@ fn start_scans_blogs_in_parallel() {
     });
     drop(gate);
     eventually("the slow blog's batch too", || inbox_lines(&h).len() == 32);
+    // `scan --full` through the daemon: every post read again, in the
+    // background, and nothing found twice.
+    let feed = fast.requests("/feed/");
+    let out = pressreel(&h, &["scan", &fast.base, "--full"])
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&out.stdout).contains("full scan"));
+    eventually("the full scan", || fast.requests("/feed/") > feed);
+    eventually("its end", || {
+        let out = pressreel(&h, &["status"]).output().unwrap();
+        !String::from_utf8_lossy(&out.stdout).contains("A scan is running")
+    });
+    assert_eq!(inbox_lines(&h).len(), 32, "nothing found twice");
     daemon.kill().unwrap();
     daemon.wait().unwrap();
     std::fs::remove_dir_all(h).unwrap();

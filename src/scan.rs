@@ -36,6 +36,7 @@ const RETRY_MAX: i64 = 12 * 3600;
 /// Folder listings read in one scan at most.
 const MAX_FOLDERS: usize = 2000;
 
+#[derive(Default)]
 pub struct Options {
     /// Overrides the blog's `source`.
     pub source: Option<Source>,
@@ -45,6 +46,9 @@ pub struct Options {
     pub inbox: Option<PathBuf>,
     /// Where the per-blog locks are; None when nothing is stored.
     pub locks: Option<PathBuf>,
+    /// Read the whole history again, every post looked at anew (`--full`).
+    /// The videos found stay known: only new ones go into the batch.
+    pub full: bool,
 }
 
 #[derive(Debug, Default)]
@@ -79,6 +83,9 @@ pub fn scan(
         Some(dir) => Some(lock(dir, row.id).map_err(|e| format!("{}: {e}", blog.url))?),
         None => None,
     };
+    if opts.full {
+        state.forget_history(row.id)?;
+    }
     let result = Url::parse(&blog.url)
         .map_err(|e| format!("bad blog address {}: {e}", blog.url))
         .and_then(|url| {
@@ -1244,6 +1251,7 @@ mod tests {
             last: None,
             inbox: None,
             locks: None,
+            full: false,
         }
     }
 

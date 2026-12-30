@@ -75,7 +75,7 @@ Release profile: `lto = "fat"`, `codegen-units = 1`, `strip = true`, `panic = "a
 
     pressreel add <blog-url> [--when "every 15m" | "every 1d" | manual]
                              [--source auto | api | rss] [--allow-private] [--exclude "a,b"]
-    pressreel scan [blog]    [--source …] [--last N] [--stdout] [--deep] [--allow-private]
+    pressreel scan [blog]    [--full] [--source …] [--last N] [--stdout] [--deep] [--allow-private]
                              scan now; --stdout prints the batch, stores nothing
     pressreel review [batch.jsonl] [--port N]   the review page on 127.0.0.1 (the inbox, or one file)
     pressreel start [--port N]   the daemon: schedules, review page, hooks
