@@ -43,6 +43,9 @@ Usage:
       --full reads every post again; videos already found stay known.
       --missed tries again only the posts that gave no video.
       While `start` runs, it does the scan in the background.
+  pressreel remove <blog>
+      Takes the blog out of config.toml and forgets everything about it.
+      Your batches in inbox/ and done/ are never touched.
   pressreel reset [blog]   [--all]
       Forgets what was seen of the blog (every blog if none is named), so
       the next scan reads it all again; videos already found stay known.
@@ -88,6 +91,7 @@ fn main() -> ExitCode {
         Some("scan") => scan_command(&args[1..]),
         Some("status") => status(&args[1..]),
         Some("reset") => reset_command(&args[1..]),
+        Some("remove") => remove_command(&args[1..]),
         Some("probe") => probe_command(&args[1..]),
         Some("review") => review_command(&args[1..]),
         Some("start") => start_command(&args[1..]),
@@ -612,6 +616,41 @@ fn scan_in_thread(
 /// a usable set of addresses.
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+// --- remove ------------------------------------------------------------------
+
+fn remove_command(args: &[String]) -> Result<Done, String> {
+    let a = parse(args, &[])?;
+    let raw = a.url.ok_or("which blog? pressreel remove <blog-url>")?;
+    let paths = Paths::from_env()?;
+    let cfg = Config::load(&paths.config)?;
+    let url = cfg
+        .blog
+        .iter()
+        .find(|b| same_blog(&b.url, &raw))
+        .map(|b| b.url.clone())
+        .ok_or(format!("{raw} is not in {}.", paths.config.display()))?;
+    let state = paths
+        .state
+        .exists()
+        .then(|| state::State::open(&paths.state))
+        .transpose()?;
+    let row = match &state {
+        Some(s) => s.known_blog(&url)?,
+        None => None,
+    };
+    // Not while it is scanned: held until it is forgotten.
+    let _lock = match &row {
+        Some(r) => Some(scan::lock(&paths.locks, r.id).map_err(|e| format!("{url}: {e}"))?),
+        None => None,
+    };
+    config::remove(&paths.config, &url)?;
+    if let (Some(s), Some(r)) = (&state, &row) {
+        s.forget_blog(r.id)?;
+    }
+    println!("Removed {url}; its batches in inbox/ and done/ are kept.");
+    Ok(Done::Ok)
 }
 
 // --- reset -------------------------------------------------------------------

@@ -515,3 +515,25 @@ fn reset_forgets_the_history_and_with_all_the_videos() {
     );
     std::fs::remove_dir_all(h).unwrap();
 }
+
+/// `remove` takes the blog out of the config and forgets it; its batch stays.
+#[test]
+fn remove_forgets_the_blog_and_keeps_its_batches() {
+    let h = home("remove");
+    let m = rss_blog(2);
+    add(&h, &m);
+    assert!(pressreel(&h, &["scan"]).output().unwrap().status.success());
+    let out = pressreel(&h, &["remove", &m.base]).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(inbox_lines(&h).len(), 2, "batch kept");
+    let out = pressreel(&h, &["scan"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stderr).contains("no blog yet"));
+    add(&h, &m);
+    assert!(pressreel(&h, &["scan"]).output().unwrap().status.success());
+    assert_eq!(inbox_lines(&h).len(), 4, "forgotten: found as new again");
+    std::fs::remove_dir_all(h).unwrap();
+}

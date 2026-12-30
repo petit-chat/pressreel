@@ -229,6 +229,47 @@ pub fn append(path: &Path, block: &str) -> Result<(), String> {
     crate::batch::write_file(path, &new)
 }
 
+/// Removes the `[[blog]]` block of `url` (exactly as the config has it),
+/// keeping every other line and comment. The result is checked before it
+/// is written: only that blog may be gone, everything else the same.
+pub fn remove(path: &Path, url: &str) -> Result<(), String> {
+    let old = std::fs::read_to_string(path)
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let lines: Vec<&str> = old.split_inclusive('\n').collect();
+    let header = |l: &str| l.trim_start().starts_with('[') && !l.contains('=');
+    let mut new = String::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let mut end = i + 1;
+        while end < lines.len() && !header(lines[end]) {
+            end += 1;
+        }
+        // Comments and blank lines just before the next header go with it.
+        while end > i + 1 && matches!(lines[end - 1].trim_start().chars().next(), None | Some('#'))
+        {
+            end -= 1;
+        }
+        let section = lines[i..end].concat();
+        let ours = lines[i].trim() == "[[blog]]"
+            && Config::parse(&section).is_ok_and(|c| c.blog.first().is_some_and(|b| b.url == url));
+        if !ours {
+            new.push_str(&section);
+        }
+        i = end;
+    }
+    let (before, after) = (Config::parse(&old)?, Config::parse(&new));
+    let expected: Vec<&Blog> = before.blog.iter().filter(|b| b.url != url).collect();
+    match after {
+        Ok(a) if a.blog.iter().collect::<Vec<_>>() == expected && a.hooks == before.hooks => {
+            crate::batch::write_file(path, &new)
+        }
+        _ => Err(format!(
+            "could not remove {url} from {} safely: delete its [[blog]] block by hand.",
+            path.display()
+        )),
+    }
+}
+
 /// The `[[blog]]` block `pressreel add` appends.
 pub fn blog_block(b: &Blog) -> String {
     let mut s = format!(
@@ -335,6 +376,22 @@ mod tests {
         // An invalid block is refused and the file stays as it was.
         assert!(append(&path, "[[blog]]\nnot valid").is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn remove_takes_out_one_block_and_keeps_the_rest() {
+        let dir = temp_dir("remove");
+        let path = dir.join("config.toml");
+        let text = "# mine\n[[blog]]\nurl = \"https://a.example/\"\n# about b\n\n[[blog]]\nurl = \"https://b.example/\"\nexclude = [\n  \"x\",\n]\n\n# hooks\n[hooks]\non_batch = \"true\"\n";
+        std::fs::write(&path, text).unwrap();
+        remove(&path, "https://b.example/").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "# mine\n[[blog]]\nurl = \"https://a.example/\"\n# about b\n\n\n# hooks\n[hooks]\non_batch = \"true\"\n"
+        );
+        remove(&path, "https://a.example/").unwrap();
+        assert!(Config::load(&path).unwrap().blog.is_empty());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
