@@ -77,8 +77,10 @@ pub fn write(path: &Path, lines: &[Line]) -> Result<(), String> {
 
 /// Every file pressreel writes: a temporary file (private to the user),
 /// synced, then renamed, so a crash leaves the old or the new file, never
-/// half of one, and another step never reads half a batch.
+/// half of one, and another step never reads half a batch. A symlink is
+/// followed, so the file it points to is replaced, not the link.
 pub fn write_file(path: &Path, text: &str) -> Result<(), String> {
+    let path = &std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = std::path::PathBuf::from(tmp);
@@ -201,6 +203,20 @@ mod tests {
         write(&p, std::slice::from_ref(&line)).unwrap();
         assert_eq!(parse(&std::fs::read_to_string(&p).unwrap()), vec![line]);
         assert!(!dir.join("b.jsonl.tmp").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn writes_through_a_symlink() {
+        let dir = std::env::temp_dir().join(format!("pressreel-link-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (real, link) = (dir.join("real.toml"), dir.join("link.toml"));
+        std::fs::write(&real, "old").unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        write_file(&link, "new").unwrap();
+        assert!(link.symlink_metadata().unwrap().is_symlink());
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "new");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
