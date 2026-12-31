@@ -218,7 +218,7 @@ Targets: macOS arm64 and x64, Linux x64 and arm64 (static musl), Windows x64. On
 
 - Before Phase 0, write a one-page plan and list your open questions.
 - Keep `CLAUDE.md` short: commands, layout, decisions.
-- Before each phase ends: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `node --test review/`. Report binary size and crate count.
+- Before each phase ends: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `node --test review/logic.test.mjs`. Report binary size and crate count.
 - **KISS:** the simplest thing that meets the requirement. No trait with one implementation, no layer "for later".
 - **DRY for rules, not lookalikes:** one scan function, one HTTP client, one batch writer.
 - **YAGNI:** nothing that is not in this document. Suggest features; do not build them.

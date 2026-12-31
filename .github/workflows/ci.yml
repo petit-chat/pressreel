@@ -62,7 +62,8 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24
-      - run: node --test review/
+      # The test file by name: Node 24 takes a bare folder for a script.
+      - run: node --test review/logic.test.mjs
       - run: rustup toolchain install stable --profile minimal -c rustfmt,clippy && rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --check
@@ -78,6 +79,8 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           command: check advisories
+          # The image's own cargo is too old for Cargo.toml (trim-paths).
+          rust-version: stable
 
   build:
     name: ${{ matrix.target }}

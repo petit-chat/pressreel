@@ -1,4 +1,4 @@
-// node --test review/
+// node --test review/logic.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import './logic.js';

@@ -30,7 +30,7 @@ A breaking change gets `!` after the type (`feat!: …`) or a `BREAKING CHANGE:`
     cargo fmt --check
     cargo clippy --all-targets -- -D warnings
     cargo test
-    node --test review/
+    node --test review/logic.test.mjs
 
 ## The test blog
 

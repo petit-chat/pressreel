@@ -4,7 +4,7 @@ Rust CLI that finds the videos hidden behind images on WordPress blogs (REST API
 
 ## Commands
 
-    cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test && node --test review/
+    cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test && node --test review/logic.test.mjs
     cargo build --release                       # size limit: 6 MB (2,506,896 bytes, macOS arm64)
     BLOG_PORT=8081 cargo test --release -- --ignored   # Docker blog vs expected.json, API on and off
     PRESSREEL_HOME=/tmp/pr pressreel review [batch.jsonl]   # the page on http://127.0.0.1:7878/<token>/

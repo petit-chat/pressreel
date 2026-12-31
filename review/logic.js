@@ -1,6 +1,6 @@
 // The review page's pure logic: reading a batch or a plain list of video
 // addresses, the queue, decisions, "later", undo and export. No DOM and no
-// network, so `node --test review/` tests it. A classic script (not a
+// network, so `node --test review/logic.test.mjs` tests it. A classic script (not a
 // module) so the page also works opened as a file, where browsers refuse
 // to import modules.
 (function (root) {
