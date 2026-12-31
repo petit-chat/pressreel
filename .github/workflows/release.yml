@@ -57,6 +57,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      # set-version.sh runs cargo: the runner's own is too old for trim-paths.
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
       # Atomic: main and the tag move together or not at all (if main moved
       # meanwhile, nothing is pushed and the next run releases both).
       - name: Commit the version and tag it
